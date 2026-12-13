@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxResource xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AttachmentDropPanelJS</Name>
+	<FileName>AttachmentDropPanelJS.js</FileName>
+	<RelativeUriInModelStore>AttachDrop\AttachDrop\AxResource\ResourceContent\Scripts\AttachmentDropPanelJS.js</RelativeUriInModelStore>
+	<TypeOfResource>Scripts</TypeOfResource>
+</AxResource>

@@ -1,0 +1,789 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AttachmentDropService</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Shared logic for the drag-and-drop attachment dropzone that is added to every form
+/// by <c>AttachmentDropClassFactory_Extension</c>.
+/// </summary>
+public final class AttachmentDropService
+{
+    public const str ControlName      = 'AttachmentDropCtrl';
+    public const int MaxFileSizeBytes = 26214400;   // 25 MB per file
+    public const int ChunkSizeBytes   = 524288;     // 512 KB per round trip
+    public const int PreviewMaxBytes  = 31457280;   // files above 30 MB are not previewed (Download instead)
+    public const int PreviewChunkBytes = 1048576;   // 1 MB per preview round trip
+
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>isFormSupported</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Decides whether the dropzone control is added to a form.
+    /// Forms without data sources, lookups, dialogs and FactBox/form parts are skipped.
+    /// </summary>
+    public static boolean isFormSupported(FormRun _formRun)
+    {
+        if (!_formRun || !_formRun.form())
+        {
+            return false;
+        }
+
+        Form form = _formRun.form();
+
+        if (form.dataSourceCount() == 0)
+        {
+            return false;
+        }
+
+        // The Attachments page has its own upload button.
+        if (form.name() == formStr(DocuView))
+        {
+            return false;
+        }
+
+        switch (form.design().style())
+        {
+            case FormStyle::Lookup:
+            case FormStyle::Dialog:
+            case FormStyle::DropDialog:
+            case FormStyle::FormPart:
+                return false;
+        }
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isAttachable</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A record can receive attachments when it is saved, physical and not an attachment itself.
+    /// </summary>
+    public static boolean isAttachable(Common _record)
+    {
+        if (!_record || !_record.RecId)
+        {
+            return false;
+        }
+
+        if (_record.isTmp() || _record.isTempDb())
+        {
+            return false;
+        }
+
+        if (_record.TableId == tableNum(DocuRef) || _record.TableId == tableNum(DocuValue))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveTargetRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the record that the dropped files are attached to: the record the standard
+    /// Attachments button would use (docCursor), otherwise the first data source with a saved record.
+    /// </summary>
+    public static Common resolveTargetRecord(FormRun _formRun)
+    {
+        Common record = _formRun.docCursor();
+
+        if (AttachmentDropService::isAttachable(record))
+        {
+            return record;
+        }
+
+        Form form = _formRun.form();
+
+        for (int i = 1; i <= form.dataSourceCount(); i++)
+        {
+            FormDataSource formDataSource = _formRun.dataSource(i);
+
+            if (formDataSource && AttachmentDropService::isAttachable(formDataSource.cursor()))
+            {
+                return formDataSource.cursor();
+            }
+        }
+
+        return null;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>describeRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Readable "Table: title field 1 - title field 2" text shown in the dropzone.
+    /// </summary>
+    public static str describeRecord(Common _record)
+    {
+        SysDictTable dictTable = new SysDictTable(_record.TableId);
+        str          title     = AttachmentDropService::recordTitle(_record);
+        str          name      = AttachmentDropService::recordName(_record);
+
+        if (name && name != title)
+        {
+            title = strFmt('%1 - %2', title, name);
+        }
+
+        return strFmt('%1: %2', dictTable.label(), title);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>recordTitle</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The record's ID shown in the panel (title field 1, e.g. the customer account), or the RecId.
+    /// </summary>
+    public static str recordTitle(Common _record)
+    {
+        SysDictTable dictTable = new SysDictTable(_record.TableId);
+        FieldId      field1    = dictTable.titleField1();
+        str          title;
+
+        if (field1)
+        {
+            title = any2Str(_record.(field1));
+        }
+
+        if (!title)
+        {
+            title = int642Str(_record.RecId);
+        }
+
+        return title;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>recordName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The record's second title field (e.g. a name). Reference fields (RecId numbers) are skipped.
+    /// </summary>
+    public static str recordName(Common _record)
+    {
+        SysDictTable dictTable = new SysDictTable(_record.TableId);
+        FieldId      field2    = dictTable.titleField2();
+
+        if (!field2)
+        {
+            return '';
+        }
+
+        SysDictField dictField = new SysDictField(_record.TableId, field2);
+
+        if (!dictField || dictField.baseType() == Types::Int64)
+        {
+            return '';
+        }
+
+        return any2Str(_record.(field2));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>canUserAttach</Name>
+				<Source><![CDATA[
+    public static boolean canUserAttach()
+    {
+        return new DictTable(tableNum(DocuRef)).rights() >= AccessType::Add;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>canUserDelete</Name>
+				<Source><![CDATA[
+    public static boolean canUserDelete()
+    {
+        return new DictTable(tableNum(DocuRef)).rights() >= AccessType::Delete;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>userLanguage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The user's language (e.g. en-us, ar). The browser uses it for the panel texts and,
+    /// for right-to-left languages, to dock the panel on the left side.
+    /// </summary>
+    public static str userLanguage()
+    {
+        return strLwr(currentUserLanguage());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachmentDisplayName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// "Trade-license.pdf": the attachment name with the file extension added when it is missing.
+    /// </summary>
+    public static str attachmentDisplayName(str _name, str _fileName, str _fileType)
+    {
+        str name = _name ? _name : _fileName;
+        str ext  = _fileType;
+
+        if (!name)
+        {
+            name = ext ? 'file.' + ext : 'file';
+            return name;
+        }
+
+        if (ext && subStr(ext, 1, 1) == '.')
+        {
+            ext = subStr(ext, 2, strLen(ext) - 1);
+        }
+
+        if (ext)
+        {
+            int nameLength = strLen(name);
+            int extLength  = strLen(ext);
+            boolean hasExt = nameLength > extLength + 1
+                && strLwr(subStr(name, nameLength - extLength, extLength + 1)) == '.' + strLwr(ext);
+
+            if (!hasExt)
+            {
+                name += '.' + ext;
+            }
+        }
+
+        return name;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachmentsJson</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The record's current attachments as a JSON array, newest first:
+    /// [{"id":"..","name":"..","ext":"..","kind":"file|note","created":"..","by":".."}, ...]
+    /// </summary>
+    public static str attachmentsJson(Common _record, int _maxCount = 200)
+    {
+        DocuRef   docuRef;
+        DocuValue docuValue;
+        str       json;
+        int       _count;
+
+        if (!_record || !_record.RecId)
+        {
+            return '[]';
+        }
+
+        // RecIds are unique per table, so table + RecId finds the attachments in any company.
+        while select crossCompany docuRef
+            order by docuRef.CreatedDateTime desc
+            where docuRef.RefTableId == _record.TableId
+               && docuRef.RefRecId   == _record.RecId
+            outer join FileName, FileType from docuValue
+                where docuValue.RecId == docuRef.ValueRecId
+        {
+            _count++;
+
+            if (_count > _maxCount)
+            {
+                break;
+            }
+
+            str ext = docuRef.ValueRecId ? strLwr(docuValue.FileType) : '';
+
+            if (ext && subStr(ext, 1, 1) == '.')
+            {
+                ext = subStr(ext, 2, strLen(ext) - 1);
+            }
+
+            utcdatetime created = DateTimeUtil::applyTimeZoneOffset(docuRef.CreatedDateTime, DateTimeUtil::getUserPreferredTimeZone());
+
+            json += (json ? ',' : '')
+                + '{"id":"'    + int642Str(docuRef.RecId) + '"'
+                + ',"name":"'  + AttachmentDropService::jsonEscape(
+                                    AttachmentDropService::attachmentDisplayName(docuRef.Name, docuValue.FileName, docuValue.FileType)) + '"'
+                + ',"ext":"'   + AttachmentDropService::jsonEscape(ext) + '"'
+                + ',"kind":"'  + (docuRef.ValueRecId ? 'file' : 'note') + '"'
+                + ',"type":"'  + AttachmentDropService::jsonEscape(docuRef.TypeId) + '"'
+                + ',"created":"' + AttachmentDropService::jsonEscape(datetime2Str(created, DateFlags::FormatAll)) + '"'
+                + ',"by":"'    + AttachmentDropService::jsonEscape(docuRef.CreatedBy) + '"'
+                + '}';
+        }
+
+        return '[' + json + ']';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>targetDetailsJson</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extra JSON for the side panel: table label, record ID and name, rights and current attachments.
+    /// </summary>
+    public static str targetDetailsJson(Common _record)
+    {
+        SysDictTable dictTable = new SysDictTable(_record.TableId);
+
+        return ',"table":"'     + AttachmentDropService::jsonEscape(dictTable.label()) + '"'
+            + ',"recordId":"'   + AttachmentDropService::jsonEscape(AttachmentDropService::recordTitle(_record)) + '"'
+            + ',"recordName":"' + AttachmentDropService::jsonEscape(AttachmentDropService::recordName(_record)) + '"'
+            + ',"canDelete":'   + (AttachmentDropService::canUserDelete() ? 'true' : 'false')
+            + ',"files":'       + AttachmentDropService::attachmentsJson(_record);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>findAttachment</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds an attachment by RecId, but only if it belongs to the given record.
+    /// This stops the browser from opening or deleting attachments of other records.
+    /// </summary>
+    public static DocuRef findAttachment(Common _record, RecId _docuRefRecId)
+    {
+        DocuRef docuRef;
+
+        if (_record && _record.RecId && _docuRefRecId)
+        {
+            select firstonly crossCompany docuRef
+                where docuRef.RecId      == _docuRefRecId
+                   && docuRef.RefTableId == _record.TableId
+                   && docuRef.RefRecId   == _record.RecId;
+        }
+
+        return docuRef;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachmentFileName</Name>
+				<Source><![CDATA[
+    public static str attachmentFileName(DocuRef _docuRef)
+    {
+        DocuValue docuValue = DocuValue::find(_docuRef.ValueRecId);
+
+        return AttachmentDropService::attachmentDisplayName(_docuRef.Name, docuValue.FileName, docuValue.FileType);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachmentStream</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The content of the attached file, read in the attachment's own company.
+    /// </summary>
+    public static System.IO.Stream attachmentStream(DocuRef _docuRef)
+    {
+        System.IO.Stream stream;
+
+        if (_docuRef.DataAreaId && _docuRef.DataAreaId != curExt())
+        {
+            changecompany(_docuRef.DataAreaId)
+            {
+                stream = DocumentManagement::getAttachmentStream(_docuRef);
+            }
+        }
+        else
+        {
+            stream = DocumentManagement::getAttachmentStream(_docuRef);
+        }
+
+        return stream;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sendAttachmentToUser</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Downloads the attached file in the user's browser.
+    /// </summary>
+    public static void sendAttachmentToUser(DocuRef _docuRef)
+    {
+        str              fileName = AttachmentDropService::attachmentFileName(_docuRef);
+        System.IO.Stream stream   = AttachmentDropService::attachmentStream(_docuRef);
+
+        if (!stream)
+        {
+            throw error(strFmt("'%1' could not be read.", fileName));
+        }
+
+        File::SendFileToUser(stream, fileName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>safeFileName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Replaces the characters that are not allowed in a file name (\ / : * ? " &lt; &gt; |) with "_".
+    /// </summary>
+    public static str safeFileName(str _name)
+    {
+        str invalid = '\\/:*?"<>|';
+        str name    = _name;
+
+        for (int i = 1; i <= strLen(invalid); i++)
+        {
+            name = strReplace(name, subStr(invalid, i, 1), '_');
+        }
+
+        name = strLTrim(strRTrim(name));
+
+        return name ? name : 'file';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>uniqueEntryName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Makes a file name unique inside the zip: "Invoice.pdf", "Invoice (2).pdf", ...
+    /// </summary>
+    public static str uniqueEntryName(str _name, Set _usedNames)
+    {
+        str name = _name;
+
+        if (_usedNames.in(strLwr(name)))
+        {
+            str baseName  = System.IO.Path::GetFileNameWithoutExtension(_name);
+            str extension = System.IO.Path::GetExtension(_name);
+            int number    = 2;
+
+            do
+            {
+                name = strFmt('%1 (%2)%3', baseName, number, extension);
+                number++;
+            }
+            while (_usedNames.in(strLwr(name)));
+        }
+
+        _usedNames.add(strLwr(name));
+
+        return name;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sendAllAttachmentsToUser</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// "Download all": puts every attached file of the record in one zip ("CEQA100001 attachments.zip")
+    /// and downloads it in the user's browser. Returns the number of files in the zip (0 = nothing sent).
+    /// </summary>
+    public static int sendAllAttachmentsToUser(Common _record)
+    {
+        DocuRef                docuRef;
+        Set                    usedNames = new Set(Types::String);
+        int                    fileCount;
+        System.IO.MemoryStream zipStream = new System.IO.MemoryStream();
+        System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(
+            zipStream, System.IO.Compression.ZipArchiveMode::Create, true);
+
+        if (!_record || !_record.RecId)
+        {
+            return 0;
+        }
+
+        while select crossCompany docuRef
+            order by docuRef.CreatedDateTime
+            where docuRef.RefTableId == _record.TableId
+               && docuRef.RefRecId   == _record.RecId
+               && docuRef.ValueRecId != 0
+        {
+            System.IO.Stream fileStream = AttachmentDropService::attachmentStream(docuRef);
+
+            if (!fileStream)
+            {
+                continue;
+            }
+
+            str entryName = AttachmentDropService::uniqueEntryName(
+                AttachmentDropService::safeFileName(AttachmentDropService::attachmentFileName(docuRef)), usedNames);
+
+            System.IO.Compression.ZipArchiveEntry entry = archive.CreateEntry(entryName);
+            System.IO.Stream entryStream = entry.Open();
+
+            fileStream.CopyTo(entryStream);
+            entryStream.Dispose();
+            fileStream.Dispose();
+
+            fileCount++;
+        }
+
+        // Disposing the archive writes the zip directory; the memory stream stays open (leaveOpen = true).
+        archive.Dispose();
+
+        if (!fileCount)
+        {
+            zipStream.Dispose();
+            return 0;
+        }
+
+        zipStream.Seek(0, System.IO.SeekOrigin::Begin);
+
+        str zipName = AttachmentDropService::safeFileName(
+            strFmt('%1 attachments.zip', AttachmentDropService::recordTitle(_record)));
+
+        File::SendFileToUser(zipStream, zipName);
+
+        return fileCount;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteAttachment</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes the attachment in its own company. Returns false when validateDelete() refuses it.
+    /// </summary>
+    public static boolean deleteAttachment(DocuRef _docuRef)
+    {
+        boolean deleted;
+
+        if (_docuRef.DataAreaId && _docuRef.DataAreaId != curExt())
+        {
+            changecompany(_docuRef.DataAreaId)
+            {
+                deleted = AttachmentDropService::deleteAttachmentInCurrentCompany(_docuRef.RecId);
+            }
+        }
+        else
+        {
+            deleted = AttachmentDropService::deleteAttachmentInCurrentCompany(_docuRef.RecId);
+        }
+
+        return deleted;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteAttachmentInCurrentCompany</Name>
+				<Source><![CDATA[
+    private static boolean deleteAttachmentInCurrentCompany(RecId _docuRefRecId)
+    {
+        DocuRef docuRef;
+
+        ttsbegin;
+
+        select firstonly forupdate docuRef
+            where docuRef.RecId == _docuRefRecId;
+
+        if (!docuRef.RecId || !docuRef.validateDelete())
+        {
+            ttsabort;
+            return false;
+        }
+
+        docuRef.delete();
+
+        ttscommit;
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateFile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Returns an error text, or an empty string when the file can be uploaded.
+    /// </summary>
+    public static str validateFile(str _fileName, int _fileSize)
+    {
+        container blockedExtensions = ['.exe', '.bat', '.cmd', '.com', '.msi', '.dll', '.scr', '.ps1', '.vbs', '.js', '.jar', '.reg'];
+
+        if (!_fileName)
+        {
+            return "The file name is missing.";
+        }
+
+        if (_fileSize <= 0)
+        {
+            return strFmt("'%1' is empty or is a folder.", _fileName);
+        }
+
+        if (_fileSize > AttachmentDropService::MaxFileSizeBytes)
+        {
+            return strFmt("'%1' is larger than %2 MB.", _fileName, AttachmentDropService::MaxFileSizeBytes div 1048576);
+        }
+
+        str extension = strLwr(System.IO.Path::GetExtension(_fileName));
+
+        if (extension && conFind(blockedExtensions, extension))
+        {
+            return strFmt("Files of type %1 can't be attached.", extension);
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attach</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Attaches the stream to the record with the default File document type.
+    /// </summary>
+    public static DocuRef attach(Common _record, str _fileName, System.IO.Stream _stream)
+    {
+        DocuRef   docuRef;
+        DictTable dictTable = new DictTable(_record.TableId);
+
+        if (dictTable.dataPrCompany() && _record.DataAreaId && _record.DataAreaId != curExt())
+        {
+            changecompany(_record.DataAreaId)
+            {
+                docuRef = AttachmentDropService::attachInCurrentCompany(_record, _fileName, _stream);
+            }
+        }
+        else
+        {
+            docuRef = AttachmentDropService::attachInCurrentCompany(_record, _fileName, _stream);
+        }
+
+        return docuRef;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachInCurrentCompany</Name>
+				<Source><![CDATA[
+    private static DocuRef attachInCurrentCompany(Common _record, str _fileName, System.IO.Stream _stream)
+    {
+        DocuTypeId typeId = DocuType::typeFile();
+
+        if (!typeId)
+        {
+            throw error("No default File document type is set up in Document management parameters.");
+        }
+
+        str      contentType = System.Web.MimeMapping::GetMimeMapping(_fileName);
+        str       name        = System.IO.Path::GetFileNameWithoutExtension(_fileName);
+
+        _stream.Seek(0, System.IO.SeekOrigin::Begin);
+
+        return DocumentManagement::attachFileToCommon(_record, typeId, _stream, _fileName, contentType, name);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologTextSince</Name>
+				<Source><![CDATA[
+    public static str infologTextSince(int _fromLine)
+    {
+        str text;
+
+        for (int i = _fromLine + 1; i <= infologLine(); i++)
+        {
+            text += (text ? ' ' : '') + infolog.text(i);
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>jsonEscape</Name>
+				<Source><![CDATA[
+    public static str jsonEscape(str _value)
+    {
+        str value = strReplace(_value, '\\', '\\\\');
+        value = strReplace(value, '"', '\\"');
+        value = strReplace(value, '\r', ' ');
+        value = strReplace(value, '\n', ' ');
+        value = strReplace(value, '\t', ' ');
+        return value;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>jsonResult</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the small JSON answer that the JavaScript side reads: {"ok":..,"message":".."}.
+    /// </summary>
+    public static str jsonResult(boolean _ok, str _message, str _extraJson = '')
+    {
+        return '{"ok":' + (_ok ? 'true' : 'false')
+            + ',"message":"' + AttachmentDropService::jsonEscape(_message) + '"'
+            + _extraJson + '}';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addToForm</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds the dropzone control to the form before it is initialized.
+    /// Never throws, so a form always opens even if this fails.
+    /// </summary>
+    public static void addToForm(FormRun _formRun)
+    {
+        try
+        {
+            if (!AttachmentDropService::isFormSupported(_formRun))
+            {
+                return;
+            }
+
+            FormBuildDesign  design = _formRun.form().design();
+            FormBuildControl existing;
+
+            try
+            {
+                existing = design.control(AttachmentDropService::ControlName);
+            }
+            catch
+            {
+                existing = null;
+            }
+
+            if (!existing)
+            {
+                design.addControlEx(classStr(AttachmentDropControl), AttachmentDropService::ControlName);
+            }
+        }
+        catch
+        {
+            // The dropzone must never stop a form from opening.
+        }
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

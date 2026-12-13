@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AttachmentDropClassFactory_Extension</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+[ExtensionOf(classStr(ClassFactory))]
+final class AttachmentDropClassFactory_Extension
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>formRunClass</Name>
+				<Source><![CDATA[
+    public FormRun formRunClass(xArgs _args)
+    {
+        FormRun formRun = next formRunClass(_args);
+
+        AttachmentDropService::addToForm(formRun);
+
+        return formRun;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

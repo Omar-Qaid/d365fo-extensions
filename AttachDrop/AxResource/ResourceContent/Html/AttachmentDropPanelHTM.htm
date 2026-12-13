@@ -1,0 +1,9 @@
+<script src="/resources/scripts/AttachmentDropPanelJS.js?v=13"></script>
+
+<!-- Invisible host element. The visible "Attachments" side panel is created by the script on document.body
+     so it can dock on the right side (LTR) or the left side (RTL) of the screen above any form. -->
+<div id="AttachmentDrop"
+     class="atd-host"
+     style="width:0;height:0;overflow:hidden;margin:0;padding:0;"
+     data-dyn-bind="visible: $data.Visible">
+</div>

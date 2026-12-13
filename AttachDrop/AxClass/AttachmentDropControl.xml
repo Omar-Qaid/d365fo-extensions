@@ -1,0 +1,560 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AttachmentDropControl</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Runtime part of the attachment dropzone. The browser sends each dropped file in Base64 chunks:
+/// BeginUpload -> AppendChunk (n times) -> EndUpload, and the file is attached to the current record.
+/// GetTarget also returns the record's current attachments for the side panel, which can
+/// preview (BeginPreview -> PreviewChunk (n times) -> EndPreview), download (DownloadFile),
+/// download all in one zip (DownloadAll) and delete (DeleteFile) them.
+/// </summary>
+[FormControlAttribute('AttachmentDrop', '/resources/html/AttachmentDropPanelHTM', classStr(AttachmentDropBuild))]
+public class AttachmentDropControl extends FormTemplateControl
+{
+    System.IO.MemoryStream  uploadStream;
+    str                     uploadFileName;
+    int                     uploadExpectedSize;
+    Common                  uploadRecord;
+    System.IO.MemoryStream  previewStream;
+
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    protected void new(FormBuildControl _build, FormRun _formRun)
+    {
+        super(_build, _formRun);
+
+        this.setTemplateId('AttachmentDrop');
+        this.setResourceBundleName('/resources/html/AttachmentDropPanelHTM');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>checkCanAttach</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Returns an error text, or an empty string when the current record can receive attachments.
+    /// </summary>
+    private str checkCanAttach()
+    {
+        if (!AttachmentDropService::canUserAttach())
+        {
+            return "You don't have permission to add attachments.";
+        }
+
+        if (!AttachmentDropService::resolveTargetRecord(this.formRun()))
+        {
+            return "Select or save a record first. Attachments can't be added on this page right now.";
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>getTarget</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Called when the side panel opens or refreshes: tells the browser which record will receive the files,
+    /// the user's language (for LTR/RTL) and the record's current attachments.
+    /// </summary>
+    [FormCommandAttribute('GetTarget')]
+    public str getTarget()
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+        str langJson = ',"lang":"' + AttachmentDropService::jsonEscape(AttachmentDropService::userLanguage()) + '"';
+
+        try
+        {
+            str errorText = this.checkCanAttach();
+
+            if (errorText)
+            {
+                return AttachmentDropService::jsonResult(false, errorText, langJson);
+            }
+
+            Common record = AttachmentDropService::resolveTargetRecord(this.formRun());
+
+            return AttachmentDropService::jsonResult(
+                true,
+                AttachmentDropService::describeRecord(record),
+                langJson
+                + ',"maxBytes":' + int2Str(AttachmentDropService::MaxFileSizeBytes)
+                + ',"chunkBytes":' + int2Str(AttachmentDropService::ChunkSizeBytes)
+                + AttachmentDropService::targetDetailsJson(record));
+        }
+        catch (Exception::Error)
+        {
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine), langJson);
+        }
+        catch (clrException)
+        {
+            return AttachmentDropService::jsonResult(false, clrException.Message, langJson);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>findTargetAttachment</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The attachment with this RecId, only if it belongs to the record selected on the form.
+    /// </summary>
+    private DocuRef findTargetAttachment(str _docuRefId)
+    {
+        Common record = AttachmentDropService::resolveTargetRecord(this.formRun());
+
+        return AttachmentDropService::findAttachment(record, str2Int64(_docuRefId));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>beginPreview</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Preview: reads the attached file into memory and tells the browser its size and type.
+    /// The browser then reads it with PreviewChunk and shows it in the viewer.
+    /// </summary>
+    [FormCommandAttribute('BeginPreview')]
+    public str beginPreview(str _docuRefId)
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+
+        this.resetPreview();
+
+        try
+        {
+            DocuRef docuRef = this.findTargetAttachment(_docuRefId);
+
+            if (!docuRef.RecId || !docuRef.ValueRecId)
+            {
+                return AttachmentDropService::jsonResult(false, "The attachment was not found on the selected record.");
+            }
+
+            str              fileName = AttachmentDropService::attachmentFileName(docuRef);
+            str              mimeType = System.Web.MimeMapping::GetMimeMapping(fileName);
+            System.IO.Stream stream   = AttachmentDropService::attachmentStream(docuRef);
+
+            if (!stream)
+            {
+                return AttachmentDropService::jsonResult(false, strFmt("'%1' could not be read.", fileName));
+            }
+
+            previewStream = new System.IO.MemoryStream();
+            stream.CopyTo(previewStream);
+            stream.Dispose();
+
+            int64 size = previewStream.Length;
+
+            if (size > AttachmentDropService::PreviewMaxBytes)
+            {
+                this.resetPreview();
+                return AttachmentDropService::jsonResult(true, '', ',"tooLarge":true,"size":' + int642Str(size));
+            }
+
+            return AttachmentDropService::jsonResult(true, '',
+                ',"size":' + int642Str(size)
+                + ',"chunkBytes":' + int2Str(AttachmentDropService::PreviewChunkBytes)
+                + ',"mime":"' + AttachmentDropService::jsonEscape(mimeType) + '"');
+        }
+        catch (Exception::Error)
+        {
+            this.resetPreview();
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine));
+        }
+        catch (clrException)
+        {
+            this.resetPreview();
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>previewChunk</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Preview: one part (up to 1 MB) of the file, as Base64, starting at _offset.
+    /// </summary>
+    [FormCommandAttribute('PreviewChunk')]
+    public str previewChunk(int _offset)
+    {
+        System.Exception clrException;
+
+        if (!previewStream)
+        {
+            return AttachmentDropService::jsonResult(false, "No preview is in progress.");
+        }
+
+        try
+        {
+            int64 length = previewStream.Length;
+
+            if (_offset < 0 || _offset >= length)
+            {
+                return AttachmentDropService::jsonResult(false, "The preview position is not valid.");
+            }
+
+            int _count = AttachmentDropService::PreviewChunkBytes;
+
+            if (_offset + _count > length)
+            {
+                _count = any2Int(length - _offset);
+            }
+
+            System.Byte[] buffer = new System.Byte[_count]();
+
+            previewStream.Seek(_offset, System.IO.SeekOrigin::Begin);
+            int bytesRead = previewStream.Read(buffer, 0, _count);
+
+            // Base64 has no characters that need escaping in JSON.
+            return AttachmentDropService::jsonResult(true, '',
+                ',"data":"' + System.Convert::ToBase64String(buffer, 0, bytesRead) + '"');
+        }
+        catch (clrException)
+        {
+            this.resetPreview();
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>endPreview</Name>
+				<Source><![CDATA[
+    [FormCommandAttribute('EndPreview')]
+    public str endPreview()
+    {
+        this.resetPreview();
+        return AttachmentDropService::jsonResult(true, '');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resetPreview</Name>
+				<Source><![CDATA[
+    private void resetPreview()
+    {
+        if (previewStream)
+        {
+            previewStream.Dispose();
+        }
+
+        previewStream = null;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>downloadAll</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// "Download all" in the side panel: one zip with all the files of the selected record.
+    /// </summary>
+    [FormCommandAttribute('DownloadAll')]
+    public str downloadAll()
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+
+        try
+        {
+            Common record = AttachmentDropService::resolveTargetRecord(this.formRun());
+
+            if (!record)
+            {
+                return AttachmentDropService::jsonResult(false, "Select a record first.");
+            }
+
+            int fileCount = AttachmentDropService::sendAllAttachmentsToUser(record);
+
+            if (!fileCount)
+            {
+                return AttachmentDropService::jsonResult(false, "There are no files to download.");
+            }
+
+            return AttachmentDropService::jsonResult(true, '', ',"count":' + int2Str(fileCount));
+        }
+        catch (Exception::Error)
+        {
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine));
+        }
+        catch (clrException)
+        {
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>downloadFile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// "Download" in the side panel: sends the attached file to the browser.
+    /// </summary>
+    [FormCommandAttribute('DownloadFile')]
+    public str downloadFile(str _docuRefId)
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+
+        try
+        {
+            DocuRef docuRef = this.findTargetAttachment(_docuRefId);
+
+            if (!docuRef.RecId || !docuRef.ValueRecId)
+            {
+                return AttachmentDropService::jsonResult(false, "The attachment was not found on the selected record.");
+            }
+
+            AttachmentDropService::sendAttachmentToUser(docuRef);
+
+            return AttachmentDropService::jsonResult(true, '');
+        }
+        catch (Exception::Error)
+        {
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine));
+        }
+        catch (clrException)
+        {
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteFile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// "Delete" in the side panel.
+    /// </summary>
+    [FormCommandAttribute('DeleteFile')]
+    public str deleteFile(str _docuRefId)
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+
+        try
+        {
+            if (!AttachmentDropService::canUserDelete())
+            {
+                return AttachmentDropService::jsonResult(false, "You don't have permission to delete attachments.");
+            }
+
+            DocuRef docuRef = this.findTargetAttachment(_docuRefId);
+
+            if (!docuRef.RecId)
+            {
+                return AttachmentDropService::jsonResult(false, "The attachment was not found on the selected record.");
+            }
+
+            str fileName = AttachmentDropService::attachmentFileName(docuRef);
+
+            if (!AttachmentDropService::deleteAttachment(docuRef))
+            {
+                str reason = AttachmentDropService::infologTextSince(infoLine);
+                return AttachmentDropService::jsonResult(false, reason ? reason : strFmt("'%1' could not be deleted.", fileName));
+            }
+
+            info(strFmt("Attachment '%1' was deleted.", fileName));
+
+            return AttachmentDropService::jsonResult(true, '');
+        }
+        catch (Exception::Error)
+        {
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine));
+        }
+        catch (clrException)
+        {
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>beginUpload</Name>
+				<Source><![CDATA[
+    [FormCommandAttribute('BeginUpload')]
+    public str beginUpload(str _fileName, int _fileSize)
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+
+        this.resetUpload();
+
+        try
+        {
+            str errorText = this.checkCanAttach();
+
+            if (!errorText)
+            {
+                errorText = AttachmentDropService::validateFile(_fileName, _fileSize);
+            }
+
+            if (errorText)
+            {
+                return AttachmentDropService::jsonResult(false, errorText);
+            }
+
+            // Copy the record so that moving to another record during the upload doesn't change the target.
+            Common record = AttachmentDropService::resolveTargetRecord(this.formRun());
+            uploadRecord = new DictTable(record.TableId).makeRecord();
+            uploadRecord.data(record);
+
+            uploadFileName     = System.IO.Path::GetFileName(_fileName);
+            uploadExpectedSize = _fileSize;
+            uploadStream       = new System.IO.MemoryStream();
+
+            return AttachmentDropService::jsonResult(true, '');
+        }
+        catch (Exception::Error)
+        {
+            this.resetUpload();
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine));
+        }
+        catch (clrException)
+        {
+            this.resetUpload();
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>appendChunk</Name>
+				<Source><![CDATA[
+    [FormCommandAttribute('AppendChunk')]
+    public str appendChunk(str _chunk)
+    {
+        System.Exception clrException;
+
+        if (!uploadStream)
+        {
+            return AttachmentDropService::jsonResult(false, "No upload is in progress.");
+        }
+
+        try
+        {
+            System.Byte[] bytes = System.Convert::FromBase64String(_chunk);
+
+            if (uploadStream.Length + bytes.Length > uploadExpectedSize)
+            {
+                this.resetUpload();
+                return AttachmentDropService::jsonResult(false, "The file is bigger than announced. Upload stopped.");
+            }
+
+            uploadStream.Write(bytes, 0, bytes.Length);
+
+            return AttachmentDropService::jsonResult(true, '');
+        }
+        catch (clrException)
+        {
+            this.resetUpload();
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>endUpload</Name>
+				<Source><![CDATA[
+    [FormCommandAttribute('EndUpload')]
+    public str endUpload()
+    {
+        int infoLine = infologLine();
+        System.Exception clrException;
+
+        if (!uploadStream)
+        {
+            return AttachmentDropService::jsonResult(false, "No upload is in progress.");
+        }
+
+        try
+        {
+            if (uploadStream.Length != uploadExpectedSize)
+            {
+                this.resetUpload();
+                return AttachmentDropService::jsonResult(false, "The upload is incomplete. Try again.");
+            }
+
+            str     fileName = uploadFileName;
+            str     target   = AttachmentDropService::describeRecord(uploadRecord);
+            DocuRef docuRef  = AttachmentDropService::attach(uploadRecord, uploadFileName, uploadStream);
+
+            this.resetUpload();
+
+            if (!docuRef.RecId)
+            {
+                return AttachmentDropService::jsonResult(false, strFmt("'%1' could not be attached.", fileName));
+            }
+
+            info(strFmt("File '%1' was attached to %2.", fileName, target));
+
+            return AttachmentDropService::jsonResult(true, strFmt("Attached to %1", target));
+        }
+        catch (Exception::Error)
+        {
+            this.resetUpload();
+            return AttachmentDropService::jsonResult(false, AttachmentDropService::infologTextSince(infoLine));
+        }
+        catch (clrException)
+        {
+            this.resetUpload();
+            return AttachmentDropService::jsonResult(false, clrException.Message);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelUpload</Name>
+				<Source><![CDATA[
+    [FormCommandAttribute('CancelUpload')]
+    public str cancelUpload()
+    {
+        this.resetUpload();
+        return AttachmentDropService::jsonResult(true, '');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resetUpload</Name>
+				<Source><![CDATA[
+    private void resetUpload()
+    {
+        if (uploadStream)
+        {
+            uploadStream.Dispose();
+        }
+
+        uploadStream       = null;
+        uploadFileName     = '';
+        uploadExpectedSize = 0;
+        uploadRecord       = null;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

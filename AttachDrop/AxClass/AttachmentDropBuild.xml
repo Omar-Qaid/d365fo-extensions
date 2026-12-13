@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AttachmentDropBuild</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Design-time part of the attachment dropzone extensible control.
+/// It can also be added manually to a form in the designer as "Attachment dropzone".
+/// </summary>
+[FormDesignControlAttribute('Attachment dropzone')]
+public class AttachmentDropBuild extends FormBuildControl
+{
+}
+
+]]></Declaration>
+		<Methods />
+	</SourceCode>
+</AxClass>
